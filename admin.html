@@ -13,7 +13,7 @@
       color: #f8fafc;
     }
     .wrap {
-      max-width: 820px;
+      max-width: 860px;
       margin: 0 auto;
       display: grid;
       gap: 16px;
@@ -37,7 +37,7 @@
       font-size: 12px;
       color: #cbd5e1;
     }
-    input {
+    input, select {
       padding: 9px 10px;
       border-radius: 8px;
       border: 1px solid #475569;
@@ -63,6 +63,7 @@
     button.green { background: #16a34a; }
     button.blue { background: #2563eb; }
     button.red { background: #dc2626; }
+    button.amber { background: #d97706; }
     button.gray { background: #475569; }
     .status {
       font-size: 13px;
@@ -75,19 +76,34 @@
 <body>
   <div class="wrap">
     <div class="card">
-      <h2>Match & CricHeroes Sync</h2>
+      <h2>Match Setup & CricHeroes Sync</h2>
       <div class="grid">
         <label style="grid-column: 1 / -1;">
           CricHeroes Match URL
           <input id="cricheroes_url" placeholder="https://cricheroes.in/scorecard/..." />
         </label>
         <label>
-          Team Name
-          <input id="team_name" placeholder="TEAM" />
+          Batting Team
+          <input id="batting_team" placeholder="TEAM A" />
         </label>
         <label>
-          Target
+          Bowling Team
+          <input id="bowling_team" placeholder="TEAM B" />
+        </label>
+        <label>
+          Innings
+          <select id="innings" onchange="toggleTargetField()">
+            <option value="1">1st Innings (No Target)</option>
+            <option value="2">2nd Innings (Chase)</option>
+          </select>
+        </label>
+        <label id="target_wrap">
+          Target (2nd Innings Only)
           <input id="target" placeholder="" />
+        </label>
+        <label>
+          Match Overs Limit
+          <input id="overs_limit" type="number" min="0" value="20" />
         </label>
         <label>
           Auto-Sync Interval (sec)
@@ -95,7 +111,8 @@
         </label>
       </div>
       <div class="row">
-        <button class="green" onclick="saveConfig(true)">Save & Start Auto-Sync</button>
+        <button class="green" onclick="saveConfig(true)">Save Match & Start Auto-Sync</button>
+        <button class="amber" onclick="swapInnings()">Swap Teams & Start 2nd Innings</button>
         <button class="gray" onclick="syncNow()">Sync Once Now</button>
       </div>
     </div>
@@ -164,7 +181,7 @@
         <button class="blue" onclick="triggerEvent('FOUR')">Show FOUR!</button>
         <button class="green" onclick="triggerEvent('SIX')">Show SIX!</button>
         <button class="red" onclick="triggerEvent('WICKET')">Show WICKET!</button>
-        <button class="gray" onclick="resetMatch()">Reset 0/0</button>
+        <button class="gray" onclick="resetMatch()">Reset Match (1st Inn)</button>
       </div>
       <div id="status" class="status">Ready.</div>
     </div>
@@ -172,10 +189,17 @@
 
   <script>
     const fields = [
-      "cricheroes_url", "team_name", "target", "poll_interval",
+      "cricheroes_url", "batting_team", "bowling_team", "innings",
+      "target", "overs_limit", "poll_interval",
       "runs", "wickets", "overs", "batsman1", "bat1_score",
       "batsman2", "bat2_score", "bowler", "bowler_fig"
     ];
+
+    function toggleTargetField() {
+      const inn = document.getElementById("innings").value;
+      const wrap = document.getElementById("target_wrap");
+      wrap.style.opacity = inn === "2" ? "1" : "0.55";
+    }
 
     function setStatus(msg) {
       document.getElementById("status").textContent = msg;
@@ -190,7 +214,11 @@
           el.value = data[k];
         }
       });
+      if (!document.getElementById("batting_team").value && data.team_name) {
+        document.getElementById("batting_team").value = data.team_name;
+      }
       document.getElementById("this_over_text").value = (data.this_over || []).join(", ");
+      toggleTargetField();
       setStatus(`Status: ${data.last_fetch_status || "idle"}`);
     }
 
@@ -206,16 +234,43 @@
     }
 
     async function saveConfig(startAutoSync) {
+      const innings = Number(document.getElementById("innings").value || 1);
+      const battingTeam = document.getElementById("batting_team").value.trim() || "TEAM";
+      const bowlingTeam = document.getElementById("bowling_team").value.trim();
+      const target = innings === 2 ? document.getElementById("target").value.trim() : "";
+
       await postJson("/api/config", {
         cricheroes_url: document.getElementById("cricheroes_url").value.trim(),
-        team_name: document.getElementById("team_name").value.trim() || "TEAM",
-        target: document.getElementById("target").value.trim(),
+        team_name: battingTeam,
+        batting_team: battingTeam,
+        bowling_team: bowlingTeam,
+        innings: innings,
+        target: target,
+        overs_limit: Number(document.getElementById("overs_limit").value || 0),
         poll_interval: Number(document.getElementById("poll_interval").value || 15),
         auto_sync: Boolean(startAutoSync)
       });
-      if (startAutoSync) {
+      if (startAutoSync && document.getElementById("cricheroes_url").value.trim()) {
         await syncNow();
       }
+    }
+
+    async function swapInnings() {
+      const bat = document.getElementById("batting_team").value.trim() || "TEAM A";
+      const bowl = document.getElementById("bowling_team").value.trim() || "TEAM B";
+      const currentRuns = Number(document.getElementById("runs").value || 0);
+      const suggestedTarget = currentRuns > 0 ? String(currentRuns + 1) : "";
+
+      await postJson("/api/config", {
+        team_name: bowl,
+        batting_team: bowl,
+        bowling_team: bat,
+        innings: 2,
+        target: suggestedTarget,
+        auto_sync: false
+      });
+      await postJson("/api/reset", { keep_innings: true });
+      await loadState();
     }
 
     async function saveScorecard() {
@@ -223,7 +278,17 @@
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      const innings = Number(document.getElementById("innings").value || 1);
+      const battingTeam = document.getElementById("batting_team").value.trim() || "TEAM";
+      const bowlingTeam = document.getElementById("bowling_team").value.trim();
+
       await postJson("/api/scorecard", {
+        team_name: battingTeam,
+        batting_team: battingTeam,
+        bowling_team: bowlingTeam,
+        innings: innings,
+        target: innings === 2 ? document.getElementById("target").value.trim() : "",
+        overs_limit: Number(document.getElementById("overs_limit").value || 0),
         runs: Number(document.getElementById("runs").value || 0),
         wickets: Number(document.getElementById("wickets").value || 0),
         overs: document.getElementById("overs").value.trim() || "0.0",
@@ -258,7 +323,7 @@
     }
 
     async function resetMatch() {
-      await postJson("/api/reset", {});
+      await postJson("/api/reset", { keep_innings: false });
       await loadState();
     }
 

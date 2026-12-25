@@ -1,154 +1,231 @@
+import os
 import re
 import threading
 import time
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, jsonify, render_template, request
 import requests
 from bs4 import BeautifulSoup
 
-app = Flask(__name__)
+app = Flask(__name__, template_folder=".")
 
-# Live match state shared between admin panel, scraper, and TV overlay
+state_lock = threading.Lock()
+
 state = {
-    "match_url": "",
-    "auto_fetch": False,
-    "last_fetch_status": "Idle (using manual mode)",
-    "team_name": "TEAM A",
+    "cricheroes_url": "",
+    "team_name": "TEAM",
+    "target": "",
     "runs": 0,
     "wickets": 0,
     "overs": "0.0",
-    "balls_in_over": 0,
-    "target": "",
-    "batsman1": "Batsman 1*",
-    "bat1_score": "0 (0)",
-    "batsman2": "Batsman 2",
-    "bat2_score": "0 (0)",
+    "batsman1": "Batter 1",
+    "bat1_score": "0(0)",
+    "batsman2": "Batter 2",
+    "bat2_score": "0(0)",
     "bowler": "Bowler",
-    "bowler_fig": "0-0 (0.0)",
+    "bowler_fig": "0/0",
     "this_over": [],
-    "event": None,       # "FOUR", "SIX", "WICKET", or None
-    "event_id": 0        # Increments so overlay knows a new animation fired
+    "event": "",
+    "event_id": 0,
+    "auto_sync": False,
+    "poll_interval": 15,
+    "last_fetch_status": "idle",
 }
 
-def trigger_event(event_name):
-    state["event"] = event_name
-    state["event_id"] += 1
 
-def format_overs(total_balls):
-    return f"{total_balls // 6}.{total_balls % 6}"
+def next_event_id():
+    state["event_id"] = int(state.get("event_id", 0)) + 1
+    return state["event_id"]
 
-def fetch_cricheroes_loop():
-    """Background loop that polls the CricHeroes URL every 5 seconds when enabled."""
+
+def increment_overs(overs_str):
+    try:
+        parts = str(overs_str).split(".")
+        overs = int(parts[0])
+        balls = int(parts[1]) if len(parts) > 1 else 0
+        balls += 1
+        if balls >= 6:
+            overs += 1
+            balls = 0
+        return f"{overs}.{balls}"
+    except Exception:
+        return "0.1"
+
+
+def try_scrape_cricheroes(url):
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     }
+    resp = requests.get(url, headers=headers, timeout=12)
+    if resp.status_code != 200:
+        return False, f"HTTP {resp.status_code}"
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    text = " ".join(soup.get_text(" ").split())
+
+    match = re.search(r"(\d{1,3})\s*/\s*(\d{1,2})\s*\(?\s*(\d{1,2}(?:\.\d)?)\s*(?:ov|overs)?\s*\)?", text, re.I)
+    if not match:
+        return False, "JS-rendered score (no static score found)"
+
+    runs = int(match.group(1))
+    wickets = min(int(match.group(2)), 10)
+    overs = match.group(3)
+
+    with state_lock:
+        state["runs"] = runs
+        state["wickets"] = wickets
+        state["overs"] = overs
+        state["last_fetch_status"] = "synced"
+    return True, "synced"
+
+
+def background_poller():
     while True:
-        time.sleep(5)
-        if not state["auto_fetch"] or not state["match_url"]:
-            continue
-        try:
-            resp = requests.get(state["match_url"], headers=headers, timeout=8)
-            if resp.status_code != 200:
-                state["last_fetch_status"] = f"HTTP {resp.status_code} (use manual buttons)"
-                continue
+        with state_lock:
+            enabled = bool(state.get("auto_sync"))
+            url = (state.get("cricheroes_url") or "").strip()
+            interval = max(5, int(state.get("poll_interval") or 15))
 
-            soup = BeautifulSoup(resp.text, "html.parser")
-            text = soup.get_text(" ", strip=True)
+        if enabled and url:
+            try:
+                ok, status = try_scrape_cricheroes(url)
+                if not ok:
+                    with state_lock:
+                        state["last_fetch_status"] = status
+            except Exception as exc:
+                with state_lock:
+                    state["last_fetch_status"] = f"error: {exc}"
 
-            # Look for common live score pattern like "124/3 (12.4)"
-            match = re.search(r"(\d{1,3})/(\d{1,2})\s*\(?\s*(\d{1,2}\.\d)\s*(?:ov|overs)?\)?", text, re.IGNORECASE)
-            if match:
-                new_runs = int(match.group(1))
-                new_wickets = int(match.group(2))
-                new_overs = match.group(3)
+        time.sleep(interval)
 
-                # Detect 4, 6, or Wicket automatically from score difference
-                run_diff = new_runs - state["runs"]
-                wicket_diff = new_wickets - state["wickets"]
 
-                if wicket_diff > 0 and state["runs"] + state["wickets"] > 0:
-                    trigger_event("WICKET")
-                elif run_diff == 6 and state["runs"] > 0:
-                    trigger_event("SIX")
-                elif run_diff == 4 and state["runs"] > 0:
-                    trigger_event("FOUR")
+threading.Thread(target=background_poller, daemon=True).start()
 
-                state["runs"] = new_runs
-                state["wickets"] = new_wickets
-                state["overs"] = new_overs
-                state["last_fetch_status"] = f"Synced: {new_runs}/{new_wickets} ({new_overs})"
-            else:
-                state["last_fetch_status"] = "Page loaded (JS-rendered score — use manual buttons)"
-        except Exception as e:
-            state["last_fetch_status"] = f"Error: {str(e)[:40]}"
-
-threading.Thread(target=fetch_cricheroes_loop, daemon=True).start()
 
 @app.route("/")
+def index():
+    return render_template("overlay.html")
+
+
 @app.route("/overlay")
 def overlay():
-    return send_file("overlay.html")
+    return render_template("overlay.html")
+
 
 @app.route("/admin")
 def admin():
-    return send_file("admin.html")
+    return render_template("admin.html")
 
-@app.route("/api/state", methods=["GET"])
-def get_state():
-    return jsonify(state)
+
+@app.route("/api/state")
+def api_state():
+    with state_lock:
+        return jsonify(dict(state))
+
 
 @app.route("/api/config", methods=["POST"])
-def update_config():
-    data = request.json or {}
-    for key in ["match_url", "team_name", "target", "batsman1", "bat1_score", "batsman2", "bat2_score", "bowler", "bowler_fig"]:
-        if key in data:
-            state[key] = data[key]
-    if "auto_fetch" in data:
-        state["auto_fetch"] = bool(data["auto_fetch"])
-        state["last_fetch_status"] = "Auto-sync active..." if state["auto_fetch"] else "Paused (manual mode)"
-    return jsonify(state)
+def api_config():
+    data = request.get_json(force=True, silent=True) or {}
+    with state_lock:
+        if "cricheroes_url" in data:
+            state["cricheroes_url"] = str(data["cricheroes_url"]).strip()
+        if "team_name" in data:
+            state["team_name"] = str(data["team_name"]).strip() or "TEAM"
+        if "target" in data:
+            state["target"] = str(data["target"]).strip()
+        if "poll_interval" in data:
+            state["poll_interval"] = max(5, int(data["poll_interval"] or 15))
+        if "auto_sync" in data:
+            state["auto_sync"] = bool(data["auto_sync"])
+        return jsonify({"ok": True, "state": dict(state)})
+
+
+@app.route("/api/scorecard", methods=["POST"])
+def api_scorecard():
+    data = request.get_json(force=True, silent=True) or {}
+    with state_lock:
+        for key in (
+            "runs", "wickets", "overs", "batsman1", "bat1_score",
+            "batsman2", "bat2_score", "bowler", "bowler_fig", "team_name", "target"
+        ):
+            if key in data:
+                state[key] = data[key]
+        if "this_over" in data and isinstance(data["this_over"], list):
+            state["this_over"] = [str(x) for x in data["this_over"]][-6:]
+        state["last_fetch_status"] = "manual"
+        return jsonify({"ok": True, "state": dict(state)})
+
 
 @app.route("/api/ball", methods=["POST"])
-def add_ball():
-    data = request.json or {}
-    val = data.get("val", "0")
+def api_ball():
+    data = request.get_json(force=True, silent=True) or {}
+    runs = int(data.get("runs", 0))
+    with state_lock:
+        state["runs"] = max(0, int(state["runs"]) + runs)
+        state["overs"] = increment_overs(state["overs"])
+        state["this_over"] = (list(state["this_over"]) + [str(runs)])[-6:]
+        if runs == 4:
+            state["event"] = "FOUR"
+            next_event_id()
+        elif runs == 6:
+            state["event"] = "SIX"
+            next_event_id()
+        state["last_fetch_status"] = "manual"
+        return jsonify({"ok": True, "state": dict(state)})
 
-    if val in ["0", "1", "2", "3", "4", "6"]:
-        runs = int(val)
-        state["runs"] += runs
-        state["balls_in_over"] += 1
-        state["this_over"].append(val)
-        if val == "4":
-            trigger_event("FOUR")
-        elif val == "6":
-            trigger_event("SIX")
-    elif val == "W":
-        state["wickets"] += 1
-        state["balls_in_over"] += 1
-        state["this_over"].append("W")
-        trigger_event("WICKET")
-    elif val in ["WD", "NB"]:
-        state["runs"] += 1
-        state["this_over"].append(val)
-    elif val == "NEW_OVER":
-        state["this_over"] = []
-    elif val == "RESET":
+
+@app.route("/api/wicket", methods=["POST"])
+def api_wicket():
+    with state_lock:
+        state["wickets"] = min(10, int(state["wickets"]) + 1)
+        state["overs"] = increment_overs(state["overs"])
+        state["this_over"] = (list(state["this_over"]) + ["W"])[-6:]
+        state["event"] = "WICKET"
+        next_event_id()
+        state["last_fetch_status"] = "manual"
+        return jsonify({"ok": True, "state": dict(state)})
+
+
+@app.route("/api/event", methods=["POST"])
+def api_event():
+    data = request.get_json(force=True, silent=True) or {}
+    ev = str(data.get("event", "")).upper().strip()
+    with state_lock:
+        if ev in ("FOUR", "SIX", "WICKET"):
+            state["event"] = ev
+            next_event_id()
+        return jsonify({"ok": True, "event": state["event"], "event_id": state["event_id"]})
+
+
+@app.route("/api/sync", methods=["POST"])
+def api_sync():
+    with state_lock:
+        url = (state.get("cricheroes_url") or "").strip()
+    if not url:
+        return jsonify({"ok": False, "error": "No CricHeroes URL configured"}), 400
+    try:
+        ok, status = try_scrape_cricheroes(url)
+        with state_lock:
+            state["last_fetch_status"] = status
+            return jsonify({"ok": ok, "status": status, "state": dict(state)})
+    except Exception as exc:
+        with state_lock:
+            state["last_fetch_status"] = f"error: {exc}"
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+@app.route("/api/reset", methods=["POST"])
+def api_reset():
+    with state_lock:
         state["runs"] = 0
         state["wickets"] = 0
-        state["balls_in_over"] = 0
         state["overs"] = "0.0"
         state["this_over"] = []
-        state["event"] = None
+        state["event"] = ""
+        state["last_fetch_status"] = "reset"
+        return jsonify({"ok": True, "state": dict(state)})
 
-    state["overs"] = format_overs(state["balls_in_over"])
-    return jsonify(state)
-
-@app.route("/api/trigger", methods=["POST"])
-def manual_trigger():
-    data = request.json or {}
-    event = data.get("event")
-    if event in ["FOUR", "SIX", "WICKET"]:
-        trigger_event(event)
-    return jsonify(state)
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)

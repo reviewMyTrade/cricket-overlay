@@ -1,90 +1,268 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Cricket Scoreboard Control Panel</title>
-<style>
-  body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 20px; max-width: 680px; margin: auto; }
-  h2 { color: #fbbf24; margin-bottom: 10px; }
-  .card { background: #1e293b; padding: 16px; border-radius: 12px; margin-bottom: 16px; }
-  input { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; margin: 6px 0 10px; box-sizing: border-box; }
-  button { padding: 12px 16px; border: none; border-radius: 8px; font-weight: 700; cursor: pointer; margin: 4px; color: #fff; background: #334155; }
-  .btn-primary { background: #2563eb; }
-  .btn-4 { background: #0284c7; }
-  .btn-6 { background: #ea580c; }
-  .btn-W { background: #dc2626; }
-  .status { font-size: 14px; color: #38bdf8; margin-top: 8px; }
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cricket Scoreboard Admin</title>
+  <style>
+    * { box-sizing: border-box; font-family: "Segoe UI", Arial, sans-serif; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 16px;
+    }
+    h2 { margin: 0 0 12px; font-size: 18px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    input {
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 14px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    button {
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #ffffff;
+      background: #0284c7;
+    }
+    button.green { background: #16a34a; }
+    button.blue { background: #2563eb; }
+    button.red { background: #dc2626; }
+    button.gray { background: #475569; }
+    .status {
+      font-size: 13px;
+      color: #94a3b8;
+      margin-top: 10px;
+      white-space: pre-wrap;
+    }
+  </style>
 </head>
 <body>
-  <h2>Match Control Panel</h2>
+  <div class="wrap">
+    <div class="card">
+      <h2>Match & CricHeroes Sync</h2>
+      <div class="grid">
+        <label style="grid-column: 1 / -1;">
+          CricHeroes Match URL
+          <input id="cricheroes_url" placeholder="https://cricheroes.in/scorecard/..." />
+        </label>
+        <label>
+          Team Name
+          <input id="team_name" placeholder="TEAM" />
+        </label>
+        <label>
+          Target
+          <input id="target" placeholder="" />
+        </label>
+        <label>
+          Auto-Sync Interval (sec)
+          <input id="poll_interval" type="number" min="5" value="15" />
+        </label>
+      </div>
+      <div class="row">
+        <button class="green" onclick="saveConfig(true)">Save & Start Auto-Sync</button>
+        <button class="gray" onclick="syncNow()">Sync Once Now</button>
+      </div>
+    </div>
 
-  <div class="card">
-    <label>CricHeroes Public Match URL:</label>
-    <input id="match_url" placeholder="https://cricheroes.in/scorecard/..." />
-    <label>Team Name:</label>
-    <input id="team_name" placeholder="e.g. WARRIORS" />
-    <button class="btn-primary" onclick="saveConfig(true)">Save & Start Auto-Sync</button>
-    <button onclick="saveConfig(false)">Pause Auto-Sync</button>
-    <div class="status" id="status">Status: Idle</div>
+    <div class="card">
+      <h2>Scorecard Details (Manual / Override)</h2>
+      <div class="grid">
+        <label>
+          Runs
+          <input id="runs" type="number" min="0" value="0" />
+        </label>
+        <label>
+          Wickets
+          <input id="wickets" type="number" min="0" max="10" value="0" />
+        </label>
+        <label>
+          Overs
+          <input id="overs" placeholder="0.0" />
+        </label>
+        <label>
+          This Over (comma separated)
+          <input id="this_over_text" placeholder="1, 0, 4, 6" />
+        </label>
+        <label>
+          Batter 1
+          <input id="batsman1" placeholder="Batter 1" />
+        </label>
+        <label>
+          Batter 1 Score
+          <input id="bat1_score" placeholder="0(0)" />
+        </label>
+        <label>
+          Batter 2
+          <input id="batsman2" placeholder="Batter 2" />
+        </label>
+        <label>
+          Batter 2 Score
+          <input id="bat2_score" placeholder="0(0)" />
+        </label>
+        <label>
+          Bowler
+          <input id="bowler" placeholder="Bowler" />
+        </label>
+        <label>
+          Bowler Figures
+          <input id="bowler_fig" placeholder="0/0" />
+        </label>
+      </div>
+      <div class="row">
+        <button onclick="saveScorecard()">Update Scorecard</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Quick Ball & Event Banners</h2>
+      <div class="row">
+        <button class="gray" onclick="sendBall(0)">0</button>
+        <button class="gray" onclick="sendBall(1)">1</button>
+        <button class="gray" onclick="sendBall(2)">2</button>
+        <button class="gray" onclick="sendBall(3)">3</button>
+        <button class="blue" onclick="sendBall(4)">4 + FOUR!</button>
+        <button class="green" onclick="sendBall(6)">6 + SIX!</button>
+        <button class="red" onclick="sendWicket()">W + WICKET!</button>
+      </div>
+      <div class="row">
+        <button class="blue" onclick="triggerEvent('FOUR')">Show FOUR!</button>
+        <button class="green" onclick="triggerEvent('SIX')">Show SIX!</button>
+        <button class="red" onclick="triggerEvent('WICKET')">Show WICKET!</button>
+        <button class="gray" onclick="resetMatch()">Reset 0/0</button>
+      </div>
+      <div id="status" class="status">Ready.</div>
+    </div>
   </div>
 
-  <div class="card">
-    <strong>Quick Ball Buttons (Manual Override)</strong><br/><br/>
-    <button onclick="ball('0')">0</button>
-    <button onclick="ball('1')">1</button>
-    <button onclick="ball('2')">2</button>
-    <button onclick="ball('3')">3</button>
-    <button class="btn-4" onclick="ball('4')">4</button>
-    <button class="btn-6" onclick="ball('6')">6</button>
-    <button class="btn-W" onclick="ball('W')">WICKET</button>
-    <button onclick="ball('WD')">WD</button>
-    <button onclick="ball('NB')">NB</button>
-    <button onclick="ball('NEW_OVER')">Clear Over</button>
-    <button onclick="ball('RESET')">Reset Score</button>
-  </div>
+  <script>
+    const fields = [
+      "cricheroes_url", "team_name", "target", "poll_interval",
+      "runs", "wickets", "overs", "batsman1", "bat1_score",
+      "batsman2", "bat2_score", "bowler", "bowler_fig"
+    ];
 
-  <div class="card">
-    <strong>Test / Trigger Animation Only</strong><br/><br/>
-    <button class="btn-4" onclick="trigger('FOUR')">Show FOUR!</button>
-    <button class="btn-6" onclick="trigger('SIX')">Show SIX!</button>
-    <button class="btn-W" onclick="trigger('WICKET')">Show WICKET!</button>
-  </div>
+    function setStatus(msg) {
+      document.getElementById("status").textContent = msg;
+    }
 
-<script>
-  async function saveConfig(autoFetch) {
-    const res = await fetch("/api/config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        match_url: document.getElementById("match_url").value,
-        team_name: document.getElementById("team_name").value || "TEAM A",
-        auto_fetch: autoFetch
-      })
-    });
-    const d = await res.json();
-    document.getElementById("status").textContent = "Status: " + d.last_fetch_status;
-  }
-  async function ball(val) {
-    await fetch("/api/ball", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ val })
-    });
-  }
-  async function trigger(event) {
-    await fetch("/api/trigger", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event })
-    });
-  }
-  setInterval(async () => {
-    const r = await fetch("/api/state");
-    const d = await r.json();
-    document.getElementById("status").textContent = `Status: ${d.last_fetch_status} | Score: ${d.runs}/${d.wickets} (${d.overs})`;
-  }, 2000);
-</script>
+    async function loadState() {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      const data = await res.json();
+      fields.forEach((k) => {
+        const el = document.getElementById(k);
+        if (el && data[k] !== undefined && data[k] !== null) {
+          el.value = data[k];
+        }
+      });
+      document.getElementById("this_over_text").value = (data.this_over || []).join(", ");
+      setStatus(`Status: ${data.last_fetch_status || "idle"}`);
+    }
+
+    async function postJson(url, payload) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      setStatus(JSON.stringify(data, null, 2));
+      return data;
+    }
+
+    async function saveConfig(startAutoSync) {
+      await postJson("/api/config", {
+        cricheroes_url: document.getElementById("cricheroes_url").value.trim(),
+        team_name: document.getElementById("team_name").value.trim() || "TEAM",
+        target: document.getElementById("target").value.trim(),
+        poll_interval: Number(document.getElementById("poll_interval").value || 15),
+        auto_sync: Boolean(startAutoSync)
+      });
+      if (startAutoSync) {
+        await syncNow();
+      }
+    }
+
+    async function saveScorecard() {
+      const balls = document.getElementById("this_over_text").value
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await postJson("/api/scorecard", {
+        runs: Number(document.getElementById("runs").value || 0),
+        wickets: Number(document.getElementById("wickets").value || 0),
+        overs: document.getElementById("overs").value.trim() || "0.0",
+        this_over: balls,
+        batsman1: document.getElementById("batsman1").value.trim() || "Batter 1",
+        bat1_score: document.getElementById("bat1_score").value.trim() || "0(0)",
+        batsman2: document.getElementById("batsman2").value.trim() || "Batter 2",
+        bat2_score: document.getElementById("bat2_score").value.trim() || "0(0)",
+        bowler: document.getElementById("bowler").value.trim() || "Bowler",
+        bowler_fig: document.getElementById("bowler_fig").value.trim() || "0/0"
+      });
+      await loadState();
+    }
+
+    async function sendBall(runs) {
+      await postJson("/api/ball", { runs });
+      await loadState();
+    }
+
+    async function sendWicket() {
+      await postJson("/api/wicket", {});
+      await loadState();
+    }
+
+    async function triggerEvent(event) {
+      await postJson("/api/event", { event });
+    }
+
+    async function syncNow() {
+      await postJson("/api/sync", {});
+      await loadState();
+    }
+
+    async function resetMatch() {
+      await postJson("/api/reset", {});
+      await loadState();
+    }
+
+    loadState();
+  </script>
 </body>
 </html>

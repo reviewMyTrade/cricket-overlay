@@ -13,7 +13,11 @@ state_lock = threading.Lock()
 state = {
     "cricheroes_url": "",
     "team_name": "TEAM",
+    "batting_team": "TEAM",
+    "bowling_team": "",
+    "innings": 1,
     "target": "",
+    "overs_limit": 20,
     "runs": 0,
     "wickets": 0,
     "overs": "0.0",
@@ -129,10 +133,22 @@ def api_config():
     with state_lock:
         if "cricheroes_url" in data:
             state["cricheroes_url"] = str(data["cricheroes_url"]).strip()
-        if "team_name" in data:
-            state["team_name"] = str(data["team_name"]).strip() or "TEAM"
+        if "batting_team" in data:
+            name = str(data["batting_team"]).strip() or "TEAM"
+            state["batting_team"] = name
+            state["team_name"] = name
+        elif "team_name" in data:
+            name = str(data["team_name"]).strip() or "TEAM"
+            state["team_name"] = name
+            state["batting_team"] = name
+        if "bowling_team" in data:
+            state["bowling_team"] = str(data["bowling_team"]).strip()
+        if "innings" in data:
+            state["innings"] = 2 if int(data["innings"] or 1) == 2 else 1
         if "target" in data:
-            state["target"] = str(data["target"]).strip()
+            state["target"] = "" if state["innings"] == 1 else str(data["target"]).strip()
+        if "overs_limit" in data:
+            state["overs_limit"] = max(0, int(data["overs_limit"] or 0))
         if "poll_interval" in data:
             state["poll_interval"] = max(5, int(data["poll_interval"] or 15))
         if "auto_sync" in data:
@@ -146,10 +162,17 @@ def api_scorecard():
     with state_lock:
         for key in (
             "runs", "wickets", "overs", "batsman1", "bat1_score",
-            "batsman2", "bat2_score", "bowler", "bowler_fig", "team_name", "target"
+            "batsman2", "bat2_score", "bowler", "bowler_fig",
+            "team_name", "batting_team", "bowling_team", "overs_limit"
         ):
             if key in data:
                 state[key] = data[key]
+        if "batting_team" in data:
+            state["team_name"] = str(data["batting_team"]).strip() or "TEAM"
+        if "innings" in data:
+            state["innings"] = 2 if int(data["innings"] or 1) == 2 else 1
+        if "target" in data:
+            state["target"] = "" if state["innings"] == 1 else str(data["target"]).strip()
         if "this_over" in data and isinstance(data["this_over"], list):
             state["this_over"] = [str(x) for x in data["this_over"]][-6:]
         state["last_fetch_status"] = "manual"
@@ -216,12 +239,17 @@ def api_sync():
 
 @app.route("/api/reset", methods=["POST"])
 def api_reset():
+    data = request.get_json(force=True, silent=True) or {}
+    keep_innings = bool(data.get("keep_innings", False))
     with state_lock:
         state["runs"] = 0
         state["wickets"] = 0
         state["overs"] = "0.0"
         state["this_over"] = []
         state["event"] = ""
+        if not keep_innings:
+            state["innings"] = 1
+            state["target"] = ""
         state["last_fetch_status"] = "reset"
         return jsonify({"ok": True, "state": dict(state)})
 

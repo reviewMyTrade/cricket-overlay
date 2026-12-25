@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cricket Scoreboard Control Panel</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 20px; max-width: 680px; margin: auto; }
+  h2 { color: #fbbf24; margin-bottom: 10px; }
+  .card { background: #1e293b; padding: 16px; border-radius: 12px; margin-bottom: 16px; }
+  input { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; margin: 6px 0 10px; box-sizing: border-box; }
+  button { padding: 12px 16px; border: none; border-radius: 8px; font-weight: 700; cursor: pointer; margin: 4px; color: #fff; background: #334155; }
+  .btn-primary { background: #2563eb; }
+  .btn-4 { background: #0284c7; }
+  .btn-6 { background: #ea580c; }
+  .btn-W { background: #dc2626; }
+  .status { font-size: 14px; color: #38bdf8; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <h2>Match Control Panel</h2>
+
+  <div class="card">
+    <label>CricHeroes Public Match URL:</label>
+    <input id="match_url" placeholder="https://cricheroes.in/scorecard/..." />
+    <label>Team Name:</label>
+    <input id="team_name" placeholder="e.g. WARRIORS" />
+    <button class="btn-primary" onclick="saveConfig(true)">Save & Start Auto-Sync</button>
+    <button onclick="saveConfig(false)">Pause Auto-Sync</button>
+    <div class="status" id="status">Status: Idle</div>
+  </div>
+
+  <div class="card">
+    <strong>Quick Ball Buttons (Manual Override)</strong><br/><br/>
+    <button onclick="ball('0')">0</button>
+    <button onclick="ball('1')">1</button>
+    <button onclick="ball('2')">2</button>
+    <button onclick="ball('3')">3</button>
+    <button class="btn-4" onclick="ball('4')">4</button>
+    <button class="btn-6" onclick="ball('6')">6</button>
+    <button class="btn-W" onclick="ball('W')">WICKET</button>
+    <button onclick="ball('WD')">WD</button>
+    <button onclick="ball('NB')">NB</button>
+    <button onclick="ball('NEW_OVER')">Clear Over</button>
+    <button onclick="ball('RESET')">Reset Score</button>
+  </div>
+
+  <div class="card">
+    <strong>Test / Trigger Animation Only</strong><br/><br/>
+    <button class="btn-4" onclick="trigger('FOUR')">Show FOUR!</button>
+    <button class="btn-6" onclick="trigger('SIX')">Show SIX!</button>
+    <button class="btn-W" onclick="trigger('WICKET')">Show WICKET!</button>
+  </div>
+
+<script>
+  async function saveConfig(autoFetch) {
+    const res = await fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        match_url: document.getElementById("match_url").value,
+        team_name: document.getElementById("team_name").value || "TEAM A",
+        auto_fetch: autoFetch
+      })
+    });
+    const d = await res.json();
+    document.getElementById("status").textContent = "Status: " + d.last_fetch_status;
+  }
+  async function ball(val) {
+    await fetch("/api/ball", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ val })
+    });
+  }
+  async function trigger(event) {
+    await fetch("/api/trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event })
+    });
+  }
+  setInterval(async () => {
+    const r = await fetch("/api/state");
+    const d = await r.json();
+    document.getElementById("status").textContent = `Status: ${d.last_fetch_status} | Score: ${d.runs}/${d.wickets} (${d.overs})`;
+  }, 2000);
+</script>
+</body>
+</html>
